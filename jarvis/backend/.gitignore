@@ -1,0 +1,11 @@
+# Local runtime output and generated artifacts
+logs/
+runtime/
+__pycache__/
+*.pyc
+*.log
+*.wav
+
+# Large local Whisper assets are downloaded during setup and should not be committed.
+models/whisper/
+whisper.cpp/

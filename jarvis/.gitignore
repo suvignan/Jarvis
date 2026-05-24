@@ -1,0 +1,6 @@
+# Local model artifacts (downloaded at setup time, not committed)
+models/
+
+# Python cache
+__pycache__/
+*.pyc

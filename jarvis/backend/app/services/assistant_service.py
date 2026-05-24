@@ -1,0 +1,111 @@
+"""The orchestration layer for one local voice turn.
+
+This is the only layer that should know the full pipeline order:
+microphone -> STT -> LLM -> TTS -> playback. The individual services stay
+small and replaceable, while this class coordinates the user-facing workflow.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+
+import anyio
+
+from app.ai.llm_service import OllamaLLMService
+from app.core.config import AppSettings
+from app.core.exceptions import VoicePipelineError
+from app.core.logger import get_logger
+from app.voice.audio_manager import AudioManager
+from app.voice.stt_service import WhisperCppSTTService
+from app.voice.tts_service import PiperTTSService
+
+
+@dataclass(slots=True)
+class VoiceTurnResult:
+	transcript: str
+	response_text: str
+	speech_path: Path | None
+	playback_completed: bool
+	microphone_path: Path
+
+
+class AssistantService:
+	"""Coordinates the complete voice pipeline without owning low-level I/O."""
+
+	def __init__(
+		self,
+		settings: AppSettings,
+		audio_manager: AudioManager,
+		stt_service: WhisperCppSTTService,
+		llm_service: OllamaLLMService,
+		tts_service: PiperTTSService,
+		logger=None,
+	) -> None:
+		self._settings = settings
+		self._audio_manager = audio_manager
+		self._stt_service = stt_service
+		self._llm_service = llm_service
+		self._tts_service = tts_service
+		self._logger = logger or get_logger(self.__class__.__name__)
+
+	async def process_voice_turn(
+		self,
+		*,
+		capture_seconds: float | None = None,
+		playback: bool = True,
+		language: str | None = None,
+	) -> VoiceTurnResult:
+		"""Run the full voice pipeline.
+
+		Async is useful here because the method spends most of its time waiting
+		on blocking work: microphone capture, subprocesses, and local network
+		calls. Moving those operations to worker threads keeps FastAPI's event
+		loop responsive without pretending the underlying work is truly async.
+		"""
+
+		try:
+			# Each blocking step is pushed into a worker thread. That keeps FastAPI's
+			# event loop free while still letting us reuse simple synchronous code.
+			microphone_path = await anyio.to_thread.run_sync(
+				partial(self._audio_manager.record_microphone, capture_seconds)
+			)
+			# STT happens before the LLM so the model receives text, not audio.
+			transcript = await anyio.to_thread.run_sync(
+				partial(self._stt_service.transcribe, microphone_path, language=language)
+			)
+			# The LLM service returns text only; it does not decide whether to speak.
+			response_text = await anyio.to_thread.run_sync(
+				partial(
+					self._llm_service.generate_response,
+					transcript,
+					system_prompt=self._settings.ollama_system_prompt,
+				)
+			)
+			# TTS is the last generation step before optional playback.
+			speech_path = await anyio.to_thread.run_sync(
+				partial(self._tts_service.synthesize, response_text)
+			)
+
+			playback_completed = False
+			if playback:
+				await anyio.to_thread.run_sync(partial(self._audio_manager.play_audio_file, speech_path))
+				playback_completed = True
+
+			return VoiceTurnResult(
+				transcript=transcript,
+				response_text=response_text,
+				speech_path=speech_path,
+				playback_completed=playback_completed,
+				microphone_path=microphone_path,
+			)
+		except VoicePipelineError:
+			raise
+		except Exception as exc:  # noqa: BLE001 - normalize every pipeline failure
+			raise VoicePipelineError(f"Voice pipeline failed: {exc}") from exc
+
+	def close(self) -> None:
+		# The close hook keeps shutdown logic explicit even though the current
+		# implementation does not hold long-lived device handles yet.
+		self._audio_manager.close()
