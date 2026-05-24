@@ -13,7 +13,7 @@ from pathlib import Path
 
 import anyio
 
-from app.ai.llm_service import OllamaLLMService
+from app.ai.orchestration.ai_orchestrator import AIOrchestrationService
 from app.core.config import AppSettings
 from app.core.exceptions import VoicePipelineError
 from app.core.logger import get_logger
@@ -40,14 +40,14 @@ class AssistantService:
 		settings: AppSettings,
 		audio_manager: AudioManager,
 		stt_service: WhisperCppSTTService,
-		llm_service: OllamaLLMService,
+		ai_orchestration_service: AIOrchestrationService,
 		tts_service: PiperTTSService,
 		logger=None,
 	) -> None:
 		self._settings = settings
 		self._audio_manager = audio_manager
 		self._stt_service = stt_service
-		self._llm_service = llm_service
+		self._ai_orchestration_service = ai_orchestration_service
 		self._tts_service = tts_service
 		self._logger = logger or get_logger(self.__class__.__name__)
 
@@ -78,15 +78,14 @@ class AssistantService:
 				transcript = await anyio.to_thread.run_sync(
 					partial(self._stt_service.transcribe, microphone_path, language=language)
 				)
-			# The LLM service returns text only; it does not decide whether to speak.
-			async with track_latency_async("llm", self._logger):
-				response_text = await anyio.to_thread.run_sync(
-					partial(
-						self._llm_service.generate_response,
-						transcript,
-						system_prompt=self._settings.ollama_system_prompt,
-					)
+			# The orchestration layer returns a structured response, but the voice
+			# pipeline only needs the assistant text for TTS.
+			async with track_latency_async("ai_orchestration", self._logger):
+				response = await self._ai_orchestration_service.generate_response(
+					transcript,
+					system_prompt=self._settings.ollama_system_prompt,
 				)
+				response_text = response.content
 			# TTS is the last generation step before optional playback.
 			async with track_latency_async("tts", self._logger):
 				speech_path = await anyio.to_thread.run_sync(

@@ -11,14 +11,20 @@ import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
-from urllib.error import URLError
-from urllib.request import urlopen
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.ai.llm_service import OllamaLLMService
+from app.ai.config import AISettings
+from app.ai.context.context_manager import ConversationContextManager
+from app.ai.health import AIHealthProbe
+from app.ai.observability.ai_observability import AIObservability
+from app.ai.orchestration.ai_orchestrator import AIOrchestrationService
+from app.ai.parsers.response_parser import ResponseParser
+from app.ai.providers.ollama_provider import OllamaProvider
+from app.ai.prompts.prompt_manager import PromptManager
+from app.ai.streaming.stream_handler import StreamHandler
 from app.api.middleware import RequestIDMiddleware, get_contextual_logger, get_request_id
 from app.api.routes import health_router, voice_router
 from app.core.config import get_settings
@@ -36,6 +42,7 @@ from app.voice.tts_service import PiperTTSService
 
 
 settings = get_settings()
+ai_settings = AISettings.from_app_settings(settings)
 
 
 @asynccontextmanager
@@ -55,7 +62,7 @@ async def lifespan(app: FastAPI):
 
 	services: dict[str, object | None] = {
 		"audio": None,
-		"llm": None,
+		"ai": None,
 		"stt": None,
 		"tts": None,
 		"assistant": None,
@@ -90,15 +97,38 @@ async def lifespan(app: FastAPI):
 			health.set_unhealthy("whisper", str(exc))
 			return False, f"Whisper init failed: {exc}"
 
-	def phase_llm() -> tuple[bool, str]:
-		services["llm"] = OllamaLLMService(settings, app_logger)
+	async def phase_llm() -> tuple[bool, str]:
+		provider = OllamaProvider(ai_settings, app_logger)
+		prompt_manager = PromptManager(ai_settings, app_logger)
+		response_parser = ResponseParser(app_logger)
+		context_manager = ConversationContextManager(max_messages=ai_settings.max_context_messages, logger=app_logger)
+		stream_handler = StreamHandler(app_logger)
+		observability = AIObservability(app_logger)
+		services["ai"] = AIOrchestrationService(
+			settings=ai_settings,
+			provider=provider,
+			prompt_manager=prompt_manager,
+			response_parser=response_parser,
+			stream_handler=stream_handler,
+			observability=observability,
+			context_manager=context_manager,
+			logger=app_logger,
+		)
+		probe = AIHealthProbe(ai_settings, provider, app_logger)
 		try:
-			urlopen(f"{settings.ollama_base_url.rstrip('/')}/api/tags", timeout=2.0).read()
-			health.set_healthy("ollama", "Ollama reachable")
-			return True, "Ollama reachable"
-		except URLError:
-			health.set_degraded("ollama", "Ollama not reachable at startup")
-			return True, "Ollama not reachable (degraded mode)"
+			report = await probe.probe()
+			if report.status == "healthy":
+				health.set_healthy("ollama", report.message, report.latency_ms)
+			elif report.status == "degraded":
+				health.set_degraded("ollama", report.message, report.latency_ms)
+			else:
+				health.set_unhealthy("ollama", report.message)
+			if report.status == "unhealthy":
+				return True, "AI orchestration initialized (health degraded)"
+			return True, "AI orchestration initialized"
+		except Exception as exc:  # noqa: BLE001
+			health.set_degraded("ollama", f"AI health probe failed: {exc}")
+			return True, "AI orchestration initialized (probe failed)"
 
 	def phase_tts() -> tuple[bool, str]:
 		services["tts"] = PiperTTSService(settings, app_logger)
@@ -109,13 +139,13 @@ async def lifespan(app: FastAPI):
 		return True, "TTS initialized"
 
 	def phase_assistant() -> tuple[bool, str]:
-		if not services["audio"] or not services["stt"] or not services["llm"] or not services["tts"]:
+		if not services["audio"] or not services["stt"] or not services["ai"] or not services["tts"]:
 			return False, "Cannot build assistant service with missing dependencies"
 		services["assistant"] = AssistantService(
 			settings=settings,
 			audio_manager=services["audio"],
 			stt_service=services["stt"],
-			llm_service=services["llm"],
+			ai_orchestration_service=services["ai"],
 			tts_service=services["tts"],
 			logger=app_logger,
 		)
@@ -124,7 +154,7 @@ async def lifespan(app: FastAPI):
 	lifecycle.register_startup_phase("Validate runtime paths", phase_paths)
 	lifecycle.register_startup_phase("Initialize audio", phase_audio)
 	lifecycle.register_startup_phase("Initialize Whisper STT", phase_stt)
-	lifecycle.register_startup_phase("Initialize Ollama LLM", phase_llm)
+	lifecycle.register_startup_phase("Initialize AI orchestration", phase_llm)
 	lifecycle.register_startup_phase("Initialize Piper TTS", phase_tts)
 	lifecycle.register_startup_phase("Initialize assistant service", phase_assistant)
 
@@ -134,12 +164,13 @@ async def lifespan(app: FastAPI):
 		app_logger.warning(lifecycle.get_startup_summary())
 
 	app.state.settings = settings
+	app.state.ai_settings = ai_settings
 	app.state.logger = app_logger
 	app.state.health_manager = health
 	app.state.lifecycle_manager = lifecycle
 	app.state.runtime_paths = runtime_paths
 	app.state.audio_manager = services["audio"]
-	app.state.llm_service = services["llm"]
+	app.state.ai_orchestration_service = services["ai"]
 	app.state.stt_service = services["stt"]
 	app.state.tts_service = services["tts"]
 	app.state.assistant_service = services["assistant"]
