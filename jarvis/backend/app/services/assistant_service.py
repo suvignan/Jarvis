@@ -17,6 +17,7 @@ from app.ai.llm_service import OllamaLLMService
 from app.core.config import AppSettings
 from app.core.exceptions import VoicePipelineError
 from app.core.logger import get_logger
+from app.utils.latency_tracker import track_latency_async
 from app.voice.audio_manager import AudioManager
 from app.voice.stt_service import WhisperCppSTTService
 from app.voice.tts_service import PiperTTSService
@@ -68,29 +69,34 @@ class AssistantService:
 		try:
 			# Each blocking step is pushed into a worker thread. That keeps FastAPI's
 			# event loop free while still letting us reuse simple synchronous code.
-			microphone_path = await anyio.to_thread.run_sync(
-				partial(self._audio_manager.record_microphone, capture_seconds)
-			)
-			# STT happens before the LLM so the model receives text, not audio.
-			transcript = await anyio.to_thread.run_sync(
-				partial(self._stt_service.transcribe, microphone_path, language=language)
-			)
-			# The LLM service returns text only; it does not decide whether to speak.
-			response_text = await anyio.to_thread.run_sync(
-				partial(
-					self._llm_service.generate_response,
-					transcript,
-					system_prompt=self._settings.ollama_system_prompt,
+			async with track_latency_async("audio_capture", self._logger):
+				microphone_path = await anyio.to_thread.run_sync(
+					partial(self._audio_manager.record_microphone, capture_seconds)
 				)
-			)
+			# STT happens before the LLM so the model receives text, not audio.
+			async with track_latency_async("stt", self._logger):
+				transcript = await anyio.to_thread.run_sync(
+					partial(self._stt_service.transcribe, microphone_path, language=language)
+				)
+			# The LLM service returns text only; it does not decide whether to speak.
+			async with track_latency_async("llm", self._logger):
+				response_text = await anyio.to_thread.run_sync(
+					partial(
+						self._llm_service.generate_response,
+						transcript,
+						system_prompt=self._settings.ollama_system_prompt,
+					)
+				)
 			# TTS is the last generation step before optional playback.
-			speech_path = await anyio.to_thread.run_sync(
-				partial(self._tts_service.synthesize, response_text)
-			)
+			async with track_latency_async("tts", self._logger):
+				speech_path = await anyio.to_thread.run_sync(
+					partial(self._tts_service.synthesize, response_text)
+				)
 
 			playback_completed = False
 			if playback:
-				await anyio.to_thread.run_sync(partial(self._audio_manager.play_audio_file, speech_path))
+				async with track_latency_async("audio_playback", self._logger):
+					await anyio.to_thread.run_sync(partial(self._audio_manager.play_audio_file, speech_path))
 				playback_completed = True
 
 			return VoiceTurnResult(

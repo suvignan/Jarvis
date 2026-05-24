@@ -6,19 +6,18 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter
 
-from app.schemas.voice_schema import HealthResponse
+from app.core.health_manager import get_health_manager
 
 
 router = APIRouter(tags=["health"])
 
 
-@router.get("/health", response_model=HealthResponse)
-async def health_check() -> HealthResponse:
-	# This endpoint is intentionally simple so infrastructure and monitoring can
-	# tell if the backend process is alive without touching the voice pipeline.
-	return HealthResponse(
-		status="ok",
-		service="jarvis-backend",
-		version="0.1.0",
-		timestamp=datetime.now(tz=UTC),
-	)
+@router.get("/health")
+async def health_check() -> dict:
+	# This endpoint now reports both overall status and per-service health so
+	# operators can quickly identify which dependency is causing degradation.
+	health = get_health_manager().to_dict()
+	health["service"] = "jarvis-backend"
+	health["version"] = "0.1.0"
+	health["timestamp"] = datetime.now(tz=UTC).isoformat()
+	return health
