@@ -1,6 +1,68 @@
-# Local model artifacts (downloaded at setup time, not committed)
+# ===== Large Binary Files (Downloaded at Setup Time) =====
+# Model files and binaries should be downloaded, not committed
 models/
+whisper.cpp/
+piper/
 
-# Python cache
+# Voice models and TTS artifacts
+backend/models/
+backend/piper/
+backend/whisper.cpp/
+
+# Audio runtime files
+runtime/
+logs/
+
+# ===== Python & Build Artifacts =====
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# ===== IDE & System Files =====
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ===== Virtual Environment =====
+.venv/
+venv/
+ENV/
+env/
+
+# ===== Environment & Config (Keep Local) =====
+.env
+.env.local
+.env.*.local
+
+# ===== Jupyter & Testing =====
+.pytest_cache/
+.coverage
+.ipynb_checkpoints/
+*.ipynb
+
+# ===== Temporary Files =====
+*.tmp
+*.log
+/tmp/
+/temp/

@@ -1,0 +1,57 @@
+# ===== Virtual Environment =====
+.venv/
+venv/
+ENV/
+env/
+
+# ===== IDE & System Files =====
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ===== Python Cache =====
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# ===== Environment & Config (Keep Local) =====
+.env
+.env.local
+
+# ===== Node & Frontend =====
+node_modules/
+dist/
+.next/
+
+# ===== Large Binary Files =====
+# These should be downloaded/installed at setup, not committed
+jarvis/backend/piper/
+jarvis/backend/whisper.cpp/
+jarvis/backend/models/
+jarvis/models/
+whisper.cpp/
+piper/
+models/
+
+# ===== Runtime & Logs =====
+*.log
+logs/
+runtime/
+/tmp/
+/temp/
+
+# ===== Package Files =====
+package-lock.json
+poetry.lock
+
+# ===== Temporary & System =====
+*.tmp
+.coverage
+.ipynb_checkpoints/
+Thumbs.db
+.DS_Store
