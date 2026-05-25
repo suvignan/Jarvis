@@ -19,6 +19,7 @@ from app.core.exceptions import VoicePipelineError
 from app.core.logger import get_logger
 from app.utils.latency_tracker import track_latency_async
 from app.voice.audio_manager import AudioManager
+from app.voice.live_conversation_runtime import LiveConversationRuntime
 from app.voice.stt_service import WhisperCppSTTService
 from app.voice.tts_service import PiperTTSService
 
@@ -42,6 +43,7 @@ class AssistantService:
 		stt_service: WhisperCppSTTService,
 		ai_orchestration_service: AIOrchestrationService,
 		tts_service: PiperTTSService,
+		live_runtime: LiveConversationRuntime | None = None,
 		logger=None,
 	) -> None:
 		self._settings = settings
@@ -49,6 +51,7 @@ class AssistantService:
 		self._stt_service = stt_service
 		self._ai_orchestration_service = ai_orchestration_service
 		self._tts_service = tts_service
+		self._live_runtime = live_runtime
 		self._logger = logger or get_logger(self.__class__.__name__)
 
 	async def process_voice_turn(
@@ -65,6 +68,20 @@ class AssistantService:
 		calls. Moving those operations to worker threads keeps FastAPI's event
 		loop responsive without pretending the underlying work is truly async.
 		"""
+
+		if self._live_runtime is not None:
+			transcript, response_text, speech_path, playback_completed, microphone_path = await self._live_runtime.process_turn(
+				capture_seconds=capture_seconds or self._settings.default_capture_seconds,
+				language=language,
+				playback=playback,
+			)
+			return VoiceTurnResult(
+				transcript=transcript,
+				response_text=response_text,
+				speech_path=speech_path,
+				playback_completed=playback_completed,
+				microphone_path=microphone_path,
+			)
 
 		try:
 			# Each blocking step is pushed into a worker thread. That keeps FastAPI's
@@ -113,4 +130,6 @@ class AssistantService:
 	def close(self) -> None:
 		# The close hook keeps shutdown logic explicit even though the current
 		# implementation does not hold long-lived device handles yet.
+		if self._live_runtime is not None:
+			return
 		self._audio_manager.close()

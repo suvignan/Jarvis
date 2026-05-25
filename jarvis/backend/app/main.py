@@ -37,6 +37,7 @@ from app.schemas.error_schema import ErrorFactory
 from app.services.assistant_service import AssistantService
 from app.utils.latency_tracker import LatencyTracker
 from app.voice.audio_manager import AudioManager
+from app.voice.live_conversation_runtime import LiveConversationRuntime
 from app.voice.stt_service import WhisperCppSTTService
 from app.voice.tts_service import PiperTTSService
 
@@ -65,6 +66,7 @@ async def lifespan(app: FastAPI):
 		"ai": None,
 		"stt": None,
 		"tts": None,
+		"live_runtime": None,
 		"assistant": None,
 	}
 
@@ -138,6 +140,28 @@ async def lifespan(app: FastAPI):
 		health.set_healthy("tts", "Piper paths validated")
 		return True, "TTS initialized"
 
+	async def phase_live_runtime() -> tuple[bool, str]:
+		if not services["stt"] or not services["ai"]:
+			return False, "Cannot build live runtime with missing STT/AI dependencies"
+		try:
+			runtime = LiveConversationRuntime(
+				settings,
+				services["stt"],
+				services["ai"],
+				logger=app_logger,
+			)
+			await runtime.start()
+			services["live_runtime"] = runtime
+			if not settings.piper_binary_path.exists() or not settings.piper_model_path.exists():
+				health.set_degraded("voice_runtime", "Live runtime initialized without playback path (Piper unavailable)")
+				return True, "Live runtime initialized (no-playback mode)"
+			health.set_healthy("voice_runtime", "Live voice runtime initialized")
+			return True, "Live runtime initialized"
+		except Exception as exc:  # noqa: BLE001
+			health.set_degraded("voice_runtime", f"Live runtime unavailable: {exc}")
+			services["live_runtime"] = None
+			return True, "Live runtime unavailable (fallback to legacy pipeline)"
+
 	def phase_assistant() -> tuple[bool, str]:
 		if not services["audio"] or not services["stt"] or not services["ai"] or not services["tts"]:
 			return False, "Cannot build assistant service with missing dependencies"
@@ -147,6 +171,7 @@ async def lifespan(app: FastAPI):
 			stt_service=services["stt"],
 			ai_orchestration_service=services["ai"],
 			tts_service=services["tts"],
+			live_runtime=services["live_runtime"],
 			logger=app_logger,
 		)
 		return True, "Assistant service initialized"
@@ -156,6 +181,7 @@ async def lifespan(app: FastAPI):
 	lifecycle.register_startup_phase("Initialize Whisper STT", phase_stt)
 	lifecycle.register_startup_phase("Initialize AI orchestration", phase_llm)
 	lifecycle.register_startup_phase("Initialize Piper TTS", phase_tts)
+	lifecycle.register_startup_phase("Initialize live conversation runtime", phase_live_runtime)
 	lifecycle.register_startup_phase("Initialize assistant service", phase_assistant)
 
 	startup_ok = await lifecycle.run_startup()
@@ -173,10 +199,13 @@ async def lifespan(app: FastAPI):
 	app.state.ai_orchestration_service = services["ai"]
 	app.state.stt_service = services["stt"]
 	app.state.tts_service = services["tts"]
+	app.state.live_runtime = services["live_runtime"]
 	app.state.assistant_service = services["assistant"]
 
 	if app.state.assistant_service:
 		lifecycle.register_shutdown_handler(app.state.assistant_service.close)
+	if app.state.live_runtime:
+		lifecycle.register_shutdown_handler(app.state.live_runtime.aclose)
 
 	health.set_healthy("api", "Jarvis backend running")
 	app_logger.info("Jarvis backend starting", extra={"app_version": settings.app_version})

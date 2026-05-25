@@ -53,7 +53,7 @@ class AppSettings(BaseModel):
 	models_dir: Path
 
 	ollama_base_url: str = "http://127.0.0.1:11434"
-	ollama_model: str = "llama3.2:3b-instruct"
+	ollama_model: str = "llama3.2:3b"
 	ollama_system_prompt: str = (
 		"You are Jarvis, a concise local AI assistant. Answer clearly and keep "
 		"responses short unless the user asks for detail."
