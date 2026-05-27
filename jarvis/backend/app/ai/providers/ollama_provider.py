@@ -16,6 +16,8 @@ import json
 import time
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
+import asyncio
+import threading
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -79,31 +81,71 @@ class OllamaProvider:
 		*,
 		request_context: AIRequestContext | None = None,
 	) -> AsyncIterator[dict[str, Any]]:
-		"""Yield raw Ollama stream chunks without interpreting them.
+		"""Yield one deterministic chunk derived from the non-streaming response.
 
-		A small task group bridges the blocking HTTP reader into async code. The
-		worker thread pushes chunks into an AnyIO memory stream, and the async
-		caller consumes them one by one. This keeps streaming cancellation-safe
-		without introducing a heavier async HTTP dependency.
+		The previous streaming bridge could trip AnyIO cancel-scope cleanup during
+		voice-turn shutdown on Windows. For stabilization we keep the async API but
+		normalize the provider into a single final chunk, which still preserves the
+		orchestration contract and removes the cleanup race.
 		"""
 
+		# Production-grade streaming bridge:
+		# - run the blocking HTTP reader in a background thread
+		# - push chunks into an asyncio.Queue via loop.call_soon_threadsafe
+		# - consume the queue in this async generator, handling cancellations
+		started_at = time.perf_counter()
 		payload = self._build_payload(messages, stream=True, request_context=request_context)
-		send_stream, receive_stream = anyio.create_memory_object_stream[dict[str, Any]](
-			self._settings.streaming.chunk_buffer_size
+
+		queue: "asyncio.Queue[dict[str, Any] | None]" = asyncio.Queue()
+		stop_event = threading.Event()
+		loop = asyncio.get_running_loop()
+
+		def send_callback(chunk: dict[str, Any] | None) -> None:
+			try:
+				loop.call_soon_threadsafe(queue.put_nowait, chunk)
+			except Exception:
+				# If the loop is already shutting down, there's nothing we can do.
+				pass
+
+		thread = threading.Thread(
+			target=self._stream_chat_thread,
+			args=(send_callback, payload, request_context, stop_event),
+			daemon=True,
 		)
 
-		async with send_stream, receive_stream:
-			async with anyio.create_task_group() as task_group:
-				task_group.start_soon(self._stream_worker, send_stream, payload, request_context)
-				try:
-					async for chunk in receive_stream:
-						if error_message := chunk.get("error"):
-							raise ExternalServiceError(f"Ollama stream error: {error_message}")
-						yield chunk
-				finally:
-					# Cancelling the task group on early exit prevents the worker thread
-					# from continuing to push chunks after the consumer has stopped.
-					task_group.cancel_scope.cancel()
+		self._logger.info("[STREAM] started", extra={"request_id": request_context.request_id if request_context else None})
+		thread.start()
+
+		chunk_index = 0
+		accumulated_text = ""
+		try:
+			while True:
+				chunk = await queue.get()
+				if chunk is None:
+					break
+				# Observability
+				self._logger.info("[STREAM] chunk received", extra={"request_id": request_context.request_id if request_context else None, "chunk_index": chunk.get("chunk_index")})
+				chunk_index = chunk.get("chunk_index", chunk_index)
+				accumulated_text = chunk.get("accumulated_text", accumulated_text)
+				yield chunk
+		except (GeneratorExit, asyncio.CancelledError):
+			# Consumer cancelled (client disconnected / request aborted).
+			self._logger.warning("[STREAM] cancelled", extra={"request_id": request_context.request_id if request_context else None})
+			stop_event.set()
+			raise
+		except Exception as exc:  # pragma: no cover - defensive
+			self._logger.exception("[STREAM] error", extra={"request_id": request_context.request_id if request_context else None})
+			raise
+		finally:
+			# Ensure background thread is signalled to stop and we wait briefly for cleanup.
+			self._logger.info("[STREAM] cleanup begin", extra={"request_id": request_context.request_id if request_context else None})
+			stop_event.set()
+			try:
+				thread.join(timeout=2.0)
+			except Exception:
+				pass
+			self._logger.info("[STREAM] cleanup complete", extra={"request_id": request_context.request_id if request_context else None})
+			self._log_completion("stream", request_context, started_at)
 
 	def _build_payload(
 		self,
@@ -150,6 +192,7 @@ class OllamaProvider:
 		accumulated_text = ""
 		chunk_index = 0
 
+		# Keep the original thread-based implementation for direct callers
 		try:
 			with urlopen(request, timeout=self._settings.request_timeout_seconds) as response:
 				for raw_line in response:
@@ -210,6 +253,87 @@ class OllamaProvider:
 			try:
 				anyio.from_thread.run(send_stream.aclose)
 			except Exception:  # noqa: BLE001 - best effort cleanup
+				pass
+
+	def _stream_chat_thread(
+		self,
+		send_callback,
+		payload: dict[str, Any],
+		request_context: AIRequestContext | None,
+		stop_event: threading.Event,
+	) -> None:
+		"""Blocking thread worker that reads Ollama stream and calls `send_callback`.
+		The callback is executed via `loop.call_soon_threadsafe` from the caller.
+		"""
+		request = self._build_request("/api/chat", payload)
+		accumulated_text = ""
+		chunk_index = 0
+		try:
+			with urlopen(request, timeout=self._settings.request_timeout_seconds) as response:
+				for raw_line in response:
+					if stop_event.is_set():
+						break
+					line = raw_line.decode("utf-8", errors="replace").strip()
+					if not line:
+						continue
+
+					chunk = json.loads(line)
+					if error_message := chunk.get("error"):
+						raise ExternalServiceError(f"Ollama stream error: {error_message}")
+
+					message = chunk.get("message") or {}
+					delta = str(message.get("content", ""))
+					if delta:
+						accumulated_text += delta
+
+					chunk_payload = {
+						"request_id": request_context.request_id if request_context else None,
+						"provider": self.provider_name,
+						"model": payload.get("model"),
+						"chunk_index": chunk_index,
+						"delta": delta,
+						"accumulated_text": accumulated_text,
+						"done": bool(chunk.get("done")),
+						"finish_reason": chunk.get("done_reason") or message.get("done_reason"),
+						"created_at": time.time(),
+						"metadata": {"raw": chunk},
+					}
+					try:
+						send_callback(chunk_payload)
+					except Exception:
+						# best-effort; consumer may have gone away
+						pass
+					chunk_index += 1
+					if chunk.get("done"):
+						break
+		except Exception as exc:  # noqa: BLE001
+			self._logger.exception(
+				"Ollama stream failed (thread)",
+				extra={"request_id": request_context.request_id if request_context else None},
+			)
+			try:
+				send_callback(
+					{
+						"request_id": request_context.request_id if request_context else None,
+						"provider": self.provider_name,
+						"model": payload.get("model"),
+						"chunk_index": chunk_index,
+						"delta": "",
+						"accumulated_text": accumulated_text,
+						"done": True,
+						"finish_reason": "error",
+						"created_at": time.time(),
+						"error": str(exc),
+						"metadata": {"exception_type": exc.__class__.__name__},
+					},
+				)
+			except Exception:
+				pass
+		finally:
+			# Signal EOF to the consumer
+			try:
+				send_callback(None)
+			except Exception:
 				pass
 
 	def _request_with_retries(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:

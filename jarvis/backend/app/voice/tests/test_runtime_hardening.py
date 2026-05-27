@@ -99,4 +99,3 @@ async def test_taskcoordinator_exception_capture():
     # shutdown should surface the captured exception in _exceptions
     await coordinator.shutdown(timeout_seconds=0.1)
     assert len(coordinator._exceptions) >= 1
-*** End Patch

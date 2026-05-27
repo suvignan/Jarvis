@@ -37,6 +37,11 @@ HOW IT WORKS:
 
 import uuid
 import logging
+import threading
+import time
+import asyncio
+from collections import defaultdict
+from starlette.responses import JSONResponse
 from typing import Callable
 from contextvars import ContextVar
 from fastapi import Request, Response
@@ -78,10 +83,15 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
       - Netflix/Uber (distributed tracing)
     """
     
+    # Simple runtime counters (debug-only, reversible)
+    _active_turns = 0
+    _active_lock = threading.Lock()
+    _request_meta = defaultdict(dict)
+
     async def dispatch(
-        self,
-        request: Request,
-        call_next: Callable,
+      self,
+      request: Request,
+      call_next: Callable,
     ) -> Response:
         """
         Intercept request, add request_id, then process.
@@ -96,15 +106,103 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
         
         # Store in context so loggers can access it
         request_id_context.set(request_id)
-        
-        # Process the request
-        response = await call_next(request)
-        
-        # Add request_id to response headers
-        # Useful for clients to correlate their logs with server logs
-        response.headers["x-request-id"] = request_id
-        
-        return response
+
+        logger = logging.getLogger(__name__)
+
+        # Track active turns and simple per-request meta
+        with self._active_lock:
+          type(self)._active_turns += 1
+          self._request_meta[request_id]["start_time"] = time.time()
+          self._request_meta[request_id]["stage"] = "started"
+          active = type(self)._active_turns
+
+        # Temporary protection: reject overlapping turns to keep runtime stable
+        if active > 1:
+          logger.warning("[RUNTIME_PROTECT] rejecting overlapping turn request_id=%s active=%d", request_id, active)
+          with self._active_lock:
+            type(self)._active_turns = max(0, type(self)._active_turns - 1)
+            self._request_meta[request_id]["end_time"] = time.time()
+            self._request_meta[request_id]["stage"] = "rejected_overlap"
+          return JSONResponse({"success": False, "error": "server_busy", "request_id": request_id}, status_code=429)
+
+        # Log runtime snapshot at request start
+        try:
+          tasks = len(asyncio.all_tasks())
+        except Exception:
+          tasks = -1
+        threads = threading.active_count()
+        logger.info("[RUNTIME] request_start request_id=%s threads=%d asyncio_tasks=%d active_turns=%d", request_id, threads, tasks, active)
+
+        # Start a per-request watchdog to detect stalls (debug-only)
+        WATCHDOG_THRESHOLD = 15.0  # seconds
+        watchdog_task = None
+        try:
+          watchdog_task = asyncio.create_task(self._watchdog(request_id, WATCHDOG_THRESHOLD))
+        except Exception:
+          watchdog_task = None
+
+        try:
+          # Process the request
+          response = await call_next(request)
+          # Add request_id to response headers for correlation
+          response.headers["x-request-id"] = request_id
+          # Log response creation
+          try:
+            resp_type = type(response).__name__
+          except Exception:
+            resp_type = "Response"
+          logger.info("[REQUEST] response_created request_id=%s type=%s status=%s", request_id, resp_type, getattr(response, 'status_code', 'unknown'))
+          return response
+        finally:
+          # cancel watchdog if still running
+          try:
+            if watchdog_task and not watchdog_task.done():
+              watchdog_task.cancel()
+          except Exception:
+            pass
+          # finalize counters and clear metadata
+          with self._active_lock:
+            type(self)._active_turns = max(0, type(self)._active_turns - 1)
+            self._request_meta[request_id]["end_time"] = time.time()
+            if "stage" not in self._request_meta[request_id] or self._request_meta[request_id]["stage"] == "started":
+              self._request_meta[request_id]["stage"] = "completed"
+          try:
+            request_id_context.set("")
+          except Exception:
+            pass
+          # Log request end and runtime snapshot
+          try:
+            tasks_end = len(asyncio.all_tasks())
+          except Exception:
+            tasks_end = -1
+          threads_end = threading.active_count()
+          logger.info("[RUNTIME] request_end request_id=%s threads=%d asyncio_tasks=%d active_turns=%d", request_id, threads_end, tasks_end, type(self)._active_turns)
+
+        async def _watchdog(self, request_id: str, threshold: float) -> None:
+          """Watchdog coroutine: if request stalls longer than threshold, dump task state."""
+          await asyncio.sleep(threshold)
+          logger = logging.getLogger(__name__)
+          meta = self._request_meta.get(request_id, {})
+          stage = meta.get("stage", "unknown")
+          # If request already completed, nothing to do
+          if stage == "completed":
+            return
+          # Dump watchdog warning and active task stacks
+          try:
+            tasks = list(asyncio.all_tasks())
+          except Exception:
+            tasks = []
+          threads = threading.active_count()
+          logger.warning("[WATCHDOG] request_stalled request_id=%s stage=%s threads=%d asyncio_tasks=%d", request_id, stage, threads, len(tasks))
+          # For each task, attempt to dump stack frames (best-effort)
+          for t in tasks:
+            try:
+              tb = []
+              for f in t.get_stack(limit=10):
+                tb.append("  File \"%s\", line %s, in %s" % (f.f_code.co_filename, f.f_lineno, f.f_code.co_name))
+              logger.warning("[WATCHDOG] task=%s coro=%s stacks=\n%s", repr(t), getattr(t, '_coro', None), "\n".join(tb))
+            except Exception:
+              logger.exception("[WATCHDOG] failed to capture task stack for %s", repr(t))
 
 
 class ContextualLogger(logging.LoggerAdapter):

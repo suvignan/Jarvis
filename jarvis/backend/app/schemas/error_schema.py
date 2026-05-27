@@ -129,6 +129,7 @@ class ErrorDetail:
     http_status: int = status.HTTP_500_INTERNAL_SERVER_ERROR
     details: Optional[str] = None
     retry_after: Optional[int] = None  # Seconds before retry
+    recoverable: Optional[bool] = None
     timestamp: Optional[str] = None
     
     def __post_init__(self):

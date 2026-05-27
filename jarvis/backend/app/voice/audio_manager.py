@@ -88,7 +88,11 @@ class AudioManager:
 			raise ExternalServiceError("Windows playback support is unavailable") from exc
 
 		try:
-			winsound.PlaySound(str(audio_path), winsound.SND_FILENAME | winsound.SND_SYNC)
+			# Some Python/Windows builds do not expose SND_SYNC. PlaySound is
+			# synchronous by default when SND_ASYNC is not set, so treat missing
+			# SND_SYNC as 0 to preserve blocking playback semantics.
+			sync_flag = getattr(winsound, "SND_SYNC", 0)
+			winsound.PlaySound(str(audio_path), winsound.SND_FILENAME | sync_flag)
 		except Exception as exc:  # noqa: BLE001 - playback errors are normalized here
 			raise ExternalServiceError(f"Audio playback failed: {exc}") from exc
 

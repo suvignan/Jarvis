@@ -7,8 +7,10 @@ and bounded synthesis playback into one deterministic runtime owner.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 import wave
+from dataclasses import dataclass
 from pathlib import Path
 
 import anyio
@@ -17,6 +19,8 @@ from app.ai.orchestration.ai_orchestrator import AIOrchestrationService
 from app.core.config import AppSettings
 from app.core.exceptions import ExternalServiceError, VoicePipelineError
 from app.core.logger import get_logger
+from app.api.middleware import get_request_id
+from app.core.runtime_event_hub import get_runtime_event_hub
 from app.voice.audio_input import (
 	InputMetrics,
 	LiveAudioInputCoordinator,
@@ -34,7 +38,16 @@ from app.voice.generation.token_models import FinalizedResponseChunk, SentenceBo
 from app.voice.observability.bootstrap import get_default_sink
 from app.voice.observability.interfaces import VoiceObservabilitySink
 from app.voice.stt_service import WhisperCppSTTService
+from app.voice.transcription.streaming_transcriber import StreamingTranscriber
+from app.voice.transcription.transcript_models import FinalTranscriptEvent, PartialTranscriptEvent
+from app.voice.transcription.whisper_streaming_provider import WhisperStreamingProvider
 from app.voice.synthesis import PiperStreamingProvider, SpeechSynthesizer
+
+
+@dataclass(slots=True)
+class TurnTranscriptResult:
+	text: str
+	confidence_score: float | None
 
 
 class LiveConversationRuntime:
@@ -72,6 +85,19 @@ class LiveConversationRuntime:
 		self._started = False
 		self._playback_available = False
 		self._turn_lock = asyncio.Lock()
+		self._event_hub = get_runtime_event_hub()
+
+	def _publish_event(self, event_type: str, payload: dict[str, object] | None = None) -> None:
+		self._event_hub.publish(event_type, payload=payload)
+
+	def _publish_state(self, state: str, *, source: str, reason: str | None = None) -> None:
+		self._publish_event(
+			"runtime_state_changed",
+			{"state": state, "source": source, "reason": reason},
+		)
+
+	def _log_turn_stage(self, stage: str, **extra: object) -> None:
+		self._logger.info(f"[TURN] {stage}", extra={"request_id": get_request_id() or "unknown", **extra})
 
 	async def start(self) -> None:
 		if self._started:
@@ -146,47 +172,165 @@ class LiveConversationRuntime:
 			raise ExternalServiceError("Playback requested but Piper synthesis/runtime output path is unavailable")
 
 		self._interruption_controller.reset()
+		self._log_turn_stage("capture", mode="live_runtime")
+		self._publish_state("listening", source="live_runtime", reason="capture_started")
+		self._publish_event("listening_started", {"capture_seconds": capture_seconds})
 
-		turn_chunks = await self._capture_turn_chunks(capture_seconds=capture_seconds)
-		if not turn_chunks:
-			raise VoicePipelineError("No live speech turn was detected")
+		try:
+			turn_chunks = await self._capture_turn_chunks(capture_seconds=capture_seconds)
+			if not turn_chunks:
+				raise VoicePipelineError("No live speech turn was detected")
 
-		microphone_path = self._write_turn_wav(turn_chunks)
+			self._publish_event("listening_finished", {"chunk_count": len(turn_chunks)})
+			self._publish_state("transcribing", source="live_runtime", reason="speech_capture_complete")
+			self._log_turn_stage("stt", mode="live_runtime")
 
-		transcript = await anyio.to_thread.run_sync(
-			lambda: self._stt_service.transcribe(microphone_path, language=language)
+			microphone_path = self._write_turn_wav(turn_chunks)
+			transcript_result = await self._transcribe_turn_chunks(turn_chunks, language=language)
+			transcript = transcript_result.text.strip()
+			if transcript_result.confidence_score is not None and transcript_result.confidence_score < 0.35:
+				self._logger.warning(
+					"[STT] low confidence",
+					extra={
+						"confidence": round(transcript_result.confidence_score, 3),
+						"chunk_count": len(turn_chunks),
+					},
+				)
+			if not transcript:
+				return self._graceful_empty_turn_response(microphone_path)
+			self._publish_state("thinking", source="live_runtime", reason="transcript_finalized")
+			self._log_turn_stage("llm", mode="live_runtime")
+
+			response_text = await self._stream_assistant_response(transcript)
+
+			speech_path: Path | None = None
+			playback_completed = False
+			if playback:
+				assert self._speech_synthesizer is not None
+				self._log_turn_stage("tts", mode="live_runtime")
+				self._publish_state("speaking", source="live_runtime", reason="playback_started")
+				self._publish_event("speaking_started", {"text_length": len(response_text)})
+				chunk = FinalizedResponseChunk(
+					text=response_text,
+					chunk_index=0,
+					token_count=len(response_text.split()),
+					boundary_reason=SentenceBoundaryReason.FINAL,
+					provider_name="live_runtime",
+					model_name=None,
+					is_final=True,
+				)
+				async for _audio_chunk in self._speech_synthesizer.synthesize_from_chunk(
+					chunk,
+					conversation_id=None,
+					turn_id=None,
+					cancellation_token=self._interruption_controller.cancellation_token,
+				):
+					await asyncio.sleep(0)
+				self._log_turn_stage("playback", mode="live_runtime")
+
+				await self._wait_for_queue_drain(timeout_seconds=4.0)
+				playback_completed = not self._interruption_controller.is_interrupted
+				self._publish_event("speaking_finished", {"completed": playback_completed})
+				self._publish_state("idle", source="live_runtime", reason="playback_complete")
+			else:
+				self._publish_state("idle", source="live_runtime", reason="response_complete")
+
+			self._publish_event(
+				"assistant_response_completed",
+				{"text": response_text, "playback_completed": playback_completed},
+			)
+			return transcript, response_text, speech_path, playback_completed, microphone_path
+		except Exception as exc:
+			self._publish_event("runtime_error", {"message": str(exc), "stage": "live_runtime"})
+			self._publish_state("disconnected", source="live_runtime", reason="turn_failed")
+			raise
+		finally:
+			if self._interruption_controller.is_interrupted:
+				self._publish_event("interruption_triggered", {"reason": self._interruption_controller.state.reason or "interrupted"})
+				self._publish_state("interrupted", source="live_runtime", reason=self._interruption_controller.state.reason)
+
+	def _graceful_empty_turn_response(self, microphone_path: Path) -> tuple[str, str, Path | None, bool, Path]:
+		self._logger.info("[STT] empty hypothesis", extra={"chunk_count": 0})
+		self._logger.info("[STT] recovered gracefully", extra={"response": "I didn't catch that."})
+		self._publish_event("assistant_response_completed", {"text": "I didn't catch that.", "playback_completed": False, "reason": "empty_transcript"})
+		self._publish_state("idle", source="live_runtime", reason="empty_transcript")
+		return "", "I didn't catch that.", None, False, microphone_path
+
+	async def _transcribe_turn_chunks(self, turn_chunks: list[RawAudioChunk], *, language: str | None) -> TurnTranscriptResult:
+		assert self._interruption_controller is not None
+
+		provider = WhisperStreamingProvider(service=self._stt_service, settings=self._settings, logger=self._logger, language=language)
+		transcriber = StreamingTranscriber(provider=provider, observability_sink=self._sink)
+		queue = BoundedAsyncQueue[RawAudioChunk](
+			maxsize=max(8, len(turn_chunks) + 2),
+			name="live_turn_transcribe_queue",
+			observability=self._sink,
 		)
-		response = await self._ai_service.generate_response(
+
+		async def _feed_queue() -> None:
+			for chunk in turn_chunks:
+				await queue.enqueue(chunk, cancellation_token=self._interruption_controller.cancellation_token)
+			await queue.close()
+
+		feed_task = asyncio.create_task(_feed_queue())
+		transcript_text = ""
+		confidence_score: float | None = None
+		try:
+			async for event in transcriber.transcribe_stream(queue, cancellation_token=self._interruption_controller.cancellation_token):
+				if isinstance(event, PartialTranscriptEvent):
+					transcript_text = event.text
+					confidence_score = event.confidence.score
+					self._publish_event(
+						"transcript_partial",
+						{
+							"text": event.text,
+							"stable_prefix": event.stable_prefix,
+							"unstable_suffix": event.unstable_suffix,
+							"confidence": event.confidence.score,
+							"revision_index": event.revision.revision_index,
+							"window_name": event.window_name,
+						},
+					)
+					self._publish_state("transcribing", source="live_runtime", reason="partial_transcript")
+				elif isinstance(event, FinalTranscriptEvent):
+					transcript_text = event.text
+					self._publish_event(
+						"transcript_final",
+						{
+							"text": event.text,
+							"confidence": event.confidence.score,
+							"revision_index": event.revision.revision_index,
+							"window_name": event.window_name,
+						},
+					)
+					break
+			return TurnTranscriptResult(text=transcript_text, confidence_score=confidence_score)
+		finally:
+			feed_task.cancel()
+			with contextlib.suppress(Exception):
+				await feed_task
+			with contextlib.suppress(Exception):
+				await transcriber.aclose()
+
+	async def _stream_assistant_response(self, transcript: str) -> str:
+		response_text = ""
+		async for chunk in self._ai_service.stream_response(
 			transcript,
 			system_prompt=self._settings.ollama_system_prompt,
+		):
+			if chunk.delta:
+				response_text = chunk.accumulated_text or f"{response_text}{chunk.delta}"
+				self._publish_event(
+					"assistant_token",
+					{"text": chunk.delta, "accumulated_text": response_text, "chunk_index": chunk.chunk_index},
+				)
+				self._publish_state("responding", source="live_runtime", reason="token_streaming")
+
+		self._publish_event(
+			"assistant_response_completed",
+			{"text": response_text, "chunk_count": len(response_text.split())},
 		)
-		response_text = response.content
-
-		speech_path: Path | None = None
-		playback_completed = False
-		if playback:
-			assert self._speech_synthesizer is not None
-			chunk = FinalizedResponseChunk(
-				text=response_text,
-				chunk_index=0,
-				token_count=len(response_text.split()),
-				boundary_reason=SentenceBoundaryReason.FINAL,
-				provider_name="live_runtime",
-				model_name=None,
-				is_final=True,
-			)
-			async for _audio_chunk in self._speech_synthesizer.synthesize_from_chunk(
-				chunk,
-				conversation_id=None,
-				turn_id=None,
-				cancellation_token=self._interruption_controller.cancellation_token,
-			):
-				await asyncio.sleep(0)
-
-			await self._wait_for_queue_drain(timeout_seconds=4.0)
-			playback_completed = not self._interruption_controller.is_interrupted
-
-		return transcript, response_text, speech_path, playback_completed, microphone_path
+		return response_text
 
 	async def _capture_turn_chunks(self, *, capture_seconds: float) -> list[RawAudioChunk]:
 		assert self._interruption_controller is not None

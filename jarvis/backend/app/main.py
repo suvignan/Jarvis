@@ -14,7 +14,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.ai.config import AISettings
 from app.ai.context.context_manager import ConversationContextManager
@@ -25,12 +26,13 @@ from app.ai.parsers.response_parser import ResponseParser
 from app.ai.providers.ollama_provider import OllamaProvider
 from app.ai.prompts.prompt_manager import PromptManager
 from app.ai.streaming.stream_handler import StreamHandler
-from app.api.middleware import RequestIDMiddleware, get_contextual_logger, get_request_id
-from app.api.routes import health_router, voice_router
+from app.api.middleware import get_contextual_logger, get_request_id, request_id_context
+from app.api.routes import health_router, runtime_router, voice_router
 from app.core.config import get_settings
 from app.core.health_manager import get_health_manager, reset_health_manager
 from app.core.lifecycle import get_lifecycle_manager, reset_lifecycle_manager
 from app.core.paths import get_runtime_paths
+from app.core.runtime_event_hub import reset_runtime_event_hub
 from app.core.exceptions import ConfigurationError, ExternalServiceError, JarvisError, VoicePipelineError
 from app.core.logger import configure_logging, get_logger
 from app.schemas.error_schema import ErrorFactory
@@ -46,6 +48,29 @@ settings = get_settings()
 ai_settings = AISettings.from_app_settings(settings)
 
 
+def _format_latency_metrics(request_id: str, request_started_at: float) -> str:
+	tracker = LatencyTracker.current_request_latencies()
+	operation_map = {operation.operation_name: operation.duration_ms for operation in tracker.operations} if tracker else {}
+	turn_ms = (time.perf_counter() - request_started_at) * 1000
+	stt_ms = operation_map.get("stt")
+	llm_ms = operation_map.get("ai_orchestration", operation_map.get("ai.stream"))
+	tts_ms = operation_map.get("tts")
+	playback_ms = operation_map.get("audio_playback")
+	audio_capture_ms = operation_map.get("audio_capture")
+
+	def _format_ms(value: float | None) -> str:
+		return f"{value:.1f}" if value is not None else "n/a"
+
+	return (
+		f"[METRIC] request_id={request_id} turn_ms={turn_ms:.1f} "
+		f"audio_capture_ms={_format_ms(audio_capture_ms)} "
+		f"stt_ms={_format_ms(stt_ms)} "
+		f"llm_ms={_format_ms(llm_ms)} "
+		f"tts_ms={_format_ms(tts_ms)} "
+		f"playback_ms={_format_ms(playback_ms)}"
+	)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
 	"""Build and tear down app-scoped services in one place."""
@@ -57,6 +82,7 @@ async def lifespan(app: FastAPI):
 
 	reset_health_manager()
 	reset_lifecycle_manager()
+	reset_runtime_event_hub()
 	health = get_health_manager()
 	lifecycle = get_lifecycle_manager()
 	runtime_paths = get_runtime_paths()
@@ -223,53 +249,17 @@ app = FastAPI(
 	lifespan=lifespan,
 )
 
+runtime_audio_dir = get_runtime_paths().runtime_dir / "audio"
+app.mount("/runtime/audio", StaticFiles(directory=str(runtime_audio_dir)), name="runtime-audio")
+
 app.add_middleware(
 	CORSMiddleware,
 	allow_origins=settings.cors_allowed_origins,
+	allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?$",
 	allow_credentials=True,
 	allow_methods=["*"],
 	allow_headers=["*"],
 )
-app.add_middleware(RequestIDMiddleware)
-
-
-@app.middleware("http")
-async def request_logging_middleware(request: Request, call_next):
-	# Middleware is the cleanest place for request timing because it wraps every
-	# route without duplicating code in handlers.
-	logger = getattr(request.app.state, "logger", get_logger("jarvis.http"))
-	request_id = get_request_id() or request.headers.get("x-request-id", f"req-{uuid.uuid4().hex[:12]}")
-	LatencyTracker.init_request(request_id)
-	started_at = time.perf_counter()
-	try:
-		response = await call_next(request)
-	except Exception:
-		health = getattr(request.app.state, "health_manager", None)
-		if health:
-			health.set_unhealthy("api", "Unhandled request error")
-		logger.exception(
-			"Unhandled request error",
-			extra={"path": request.url.path, "method": request.method, "request_id": request_id},
-		)
-		LatencyTracker.clear()
-		raise
-
-	elapsed_ms = (time.perf_counter() - started_at) * 1000
-	logger.info(
-		"HTTP request completed",
-		extra={
-			"request_id": request_id,
-			"method": request.method,
-			"path": request.url.path,
-			"status_code": response.status_code,
-			"duration_ms": round(elapsed_ms, 2),
-		},
-	)
-	LatencyTracker.log_summary(logger)
-	LatencyTracker.clear()
-	return response
-
-
 @app.exception_handler(JarvisError)
 async def jarvis_exception_handler(_: Request, exc: JarvisError):
 	# Standardize all failures so clients always get machine-readable diagnostics.
@@ -288,13 +278,26 @@ async def jarvis_exception_handler(_: Request, exc: JarvisError):
 	elif isinstance(exc, (ExternalServiceError, VoicePipelineError)):
 		error = ErrorFactory.internal_error(request_id, error_type=exc.__class__.__name__)
 		error.http_status = 503
+		error.details = error_text
+		error.recoverable = True
 	else:
 		error = ErrorFactory.internal_error(request_id, error_type=exc.__class__.__name__)
 
 	payload = error.to_dict()
 	payload["success"] = False
-	return JSONResponse(status_code=error.http_status, content=payload)
+	# Log final error payload before constructing response to prove materialization
+	logger = getattr(_.app.state, "logger", get_logger("jarvis.http"))
+	logger.error("[ERROR_RESPONSE] request_id=%s payload=%s", request_id, payload, extra={"request_id": request_id})
+	# Build JSONResponse and force rendering to avoid lazy/streamed bodies
+	response = JSONResponse(status_code=error.http_status, content=payload)
+	try:
+		response.render(payload)
+		response.headers["content-length"] = str(len(getattr(response, "body", b"")))
+	except Exception:
+		logger.warning("[ERROR_RESPONSE] failed to render exception handler response for request_id=%s", request_id, extra={"request_id": request_id})
+	return response
 
 
 app.include_router(health_router, prefix=settings.api_prefix)
+app.include_router(runtime_router, prefix=settings.api_prefix)
 app.include_router(voice_router, prefix=settings.api_prefix)

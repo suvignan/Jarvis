@@ -82,7 +82,14 @@ class AppSettings(BaseModel):
 	playback_device: str | None = None
 
 	cors_allowed_origins: list[str] = Field(
-		default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
+		default_factory=lambda: [
+			"http://localhost:3000",
+			"http://127.0.0.1:3000",
+			"http://localhost:5173",
+			"http://127.0.0.1:5173",
+			"http://localhost:5174",
+			"http://127.0.0.1:5174",
+		]
 	)
 	log_level: str = "INFO"
 	log_file_name: str = "jarvis.log"
@@ -160,7 +167,14 @@ class AppSettings(BaseModel):
 			playback_device=os.getenv("PLAYBACK_DEVICE"),
 			cors_allowed_origins=_split_csv(
 				os.getenv("CORS_ALLOWED_ORIGINS"),
-				["http://localhost:3000", "http://127.0.0.1:3000"],
+				[
+					"http://localhost:3000",
+					"http://127.0.0.1:3000",
+					"http://localhost:5173",
+					"http://127.0.0.1:5173",
+					"http://localhost:5174",
+					"http://127.0.0.1:5174",
+				],
 			),
 			log_level=os.getenv("JARVIS_LOG_LEVEL", "INFO"),
 			log_file_name=os.getenv("JARVIS_LOG_FILE", "jarvis.log"),

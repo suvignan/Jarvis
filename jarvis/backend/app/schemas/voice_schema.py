@@ -19,6 +19,7 @@ class VoiceTurnRequest(BaseModel):
 	capture_seconds: float = Field(default=5.0, ge=1.0, le=60.0)
 	playback: bool = True
 	language: str | None = Field(default=None, min_length=1, max_length=16)
+	audio_data: str | None = Field(default=None, description="Optional base64-encoded WAV audio data from browser capture")
 
 
 class VoiceTurnResponse(BaseModel):

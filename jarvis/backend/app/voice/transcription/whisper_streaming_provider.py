@@ -35,6 +35,7 @@ from app.core.logger import get_logger
 from app.voice.buffering.timing import monotonic_now
 from app.voice.coordination.primitives import CancellationToken, PipelineCancelledError
 from app.voice.stt_service import WhisperCppSTTService
+from app.core.exceptions import ExternalServiceError
 
 from .stt_provider import StreamingSTTProvider, StreamingSTTProviderError
 from .transcript_models import TranscriptConfidence, TranscriptHypothesis, TranscriptTiming
@@ -50,6 +51,7 @@ class WhisperStreamingProvider(StreamingSTTProvider):
         service: WhisperCppSTTService | None = None,
         settings: AppSettings | None = None,
         decode_callable: Callable[[Path], str] | None = None,
+        language: str | None = None,
         logger=None,
     ) -> None:
         self.provider_name = "whisper.cpp"
@@ -57,11 +59,12 @@ class WhisperStreamingProvider(StreamingSTTProvider):
         self._settings = settings or get_settings()
         self._service = service or WhisperCppSTTService(self._settings, logger=self._logger)
         self._decode_callable = decode_callable
+        self._language = language or self._settings.whisper_language
 
     def _decode_sync(self, wav_path: Path) -> str:
         if self._decode_callable is not None:
             return self._decode_callable(wav_path)
-        return self._service.transcribe(wav_path, language=self._settings.whisper_language)
+        return self._service.transcribe(wav_path, language=self._language)
 
     async def decode_window(
         self,
@@ -113,6 +116,28 @@ class WhisperStreamingProvider(StreamingSTTProvider):
             )
         except PipelineCancelledError:
             raise
+        except ExternalServiceError as exc:
+            # Treat a missing transcript as a recoverable condition: return
+            # an empty hypothesis with low confidence so the orchestration
+            # layer can decide how to proceed. This avoids bubbling an
+            # external binary quirk into an unhandled request error.
+            self._logger.warning("Whisper provider returned no transcript: %s", exc)
+            decode_finished_at = monotonic_now()
+            return TranscriptHypothesis(
+                text="",
+                is_final=final,
+                confidence=TranscriptConfidence(score=0.0, provider_name=self.provider_name, token_count=0),
+                timing=TranscriptTiming(
+                    window_start_seconds=window.window_start_seconds,
+                    window_end_seconds=window.window_end_seconds,
+                    decode_started_at=decode_started_at,
+                    decode_finished_at=decode_finished_at,
+                ),
+                chunk_count=window.chunk_count,
+                window_name=window.name,
+                chunk_start_index=window.oldest_sequence_index,
+                chunk_end_index=window.newest_sequence_index,
+            )
         except Exception as exc:
             raise StreamingSTTProviderError(f"Whisper streaming decode failed: {exc}") from exc
         finally:

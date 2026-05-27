@@ -60,7 +60,7 @@ frontend/
 ### Prerequisites
 
 - Node.js 16+ with npm
-- Backend running at `http://127.0.0.1:8000`
+ - Backend running at `http://127.0.0.1:8001`
 
 ### Installation
 
@@ -251,8 +251,8 @@ const response = await sendMessage('What is 2+2?', true);
 Uses Axios with base URL configured in `services/api.js`:
 
 ```javascript
-// Default: http://127.0.0.1:8000/api
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
+// Default: http://127.0.0.1:8001/api
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8001/api';
 ```
 
 Change via environment variable:
@@ -289,7 +289,7 @@ function AudioPlayer() {
   const { isPlaying, play, stop } = useAudioPlayback();
   
   const handlePlay = async () => {
-    await play('http://localhost:8000/audio/response.wav');
+    await play('http://localhost:8001/audio/response.wav');
   };
   
   return (
@@ -326,7 +326,7 @@ Create `.env.local` in `frontend/` directory:
 
 ```env
 # Backend API
-VITE_API_URL=http://127.0.0.1:8000/api
+VITE_API_URL=http://127.0.0.1:8001/api
 
 # App configuration
 VITE_APP_NAME=Jarvis
@@ -489,10 +489,10 @@ npm test
 
 ```javascript
 // frontend/src/services/api.js
-const API_BASE_URL = 'http://127.0.0.1:8000/api';  // Change IP/port here
+const API_BASE_URL = 'http://127.0.0.1:8001/api';  // Change IP/port here
 
 // Verify backend is running
-curl http://127.0.0.1:8000/api/health
+curl http://127.0.0.1:8001/api/health
 ```
 
 ### Audio Not Recording
