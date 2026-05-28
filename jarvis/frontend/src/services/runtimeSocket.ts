@@ -1,4 +1,4 @@
-import { createEntryId, type RuntimeEventEnvelope } from '../runtime/runtimeTypes';
+import { createEntryId, type RuntimeEventEnvelope } from '../runtime/runtimeTypes.js';
 
 type RuntimeSocketHandlers = {
 	onOpen?: () => void;

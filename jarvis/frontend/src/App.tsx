@@ -1,5 +1,5 @@
-import { ConversationShell } from './components/ConversationShell.js';
+import { JarvisWorkspace } from './components/JarvisWorkspace.js';
 
 export default function App() {
-	return <ConversationShell />;
+	return <JarvisWorkspace />;
 }

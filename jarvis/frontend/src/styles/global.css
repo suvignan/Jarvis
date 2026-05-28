@@ -5,8 +5,8 @@
 :root {
 	color-scheme: dark;
 	font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-	background: #050816;
-	color: #e5eefc;
+	background: #0a0a0a;
+	color: #e5e2e1;
 }
 
 html,
@@ -18,10 +18,13 @@ body,
 
 body {
 	min-width: 320px;
-	background: #050816;
+	background:
+		radial-gradient(circle at 50% 50%, rgba(0, 240, 255, 0.05) 0%, transparent 60%),
+		linear-gradient(to bottom, #0a0a0a 0%, #131313 100%);
 	text-rendering: optimizeLegibility;
 	-webkit-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
+	overflow-x: hidden;
 }
 
 * {
@@ -41,4 +44,80 @@ body {
 
 ::-webkit-scrollbar-track {
 	background: transparent;
+}
+
+.material-symbols-outlined {
+	font-family: 'Material Symbols Outlined';
+	font-weight: normal;
+	font-style: normal;
+	font-size: 24px;
+	line-height: 1;
+	letter-spacing: normal;
+	text-transform: none;
+	display: inline-block;
+	white-space: nowrap;
+	word-wrap: normal;
+	direction: ltr;
+	-webkit-font-feature-settings: 'liga';
+	-webkit-font-smoothing: antialiased;
+}
+
+@keyframes core-pulse {
+	0% {
+		box-shadow: 0 0 0 0 rgba(0, 240, 255, 0.4);
+		transform: scale(0.95);
+	}
+
+	70% {
+		box-shadow: 0 0 0 40px rgba(0, 240, 255, 0);
+		transform: scale(1.05);
+	}
+
+	100% {
+		box-shadow: 0 0 0 0 rgba(0, 240, 255, 0);
+		transform: scale(0.95);
+	}
+}
+
+@keyframes float {
+	0% {
+		transform: translateY(0) translateX(0);
+		opacity: 0;
+	}
+
+	50% {
+		opacity: 0.5;
+	}
+
+	100% {
+		transform: translateY(-100vh) translateX(50px);
+		opacity: 0;
+	}
+}
+
+@keyframes blink {
+	50% {
+		opacity: 0;
+	}
+}
+
+.ai-core {
+	animation: core-pulse 3s infinite ease-in-out;
+	background: radial-gradient(circle, rgba(0, 240, 255, 0.2) 0%, rgba(18, 18, 18, 1) 80%);
+	border: 2px solid rgba(0, 240, 255, 0.5);
+}
+
+.typing-indicator::after {
+	content: '▋';
+	animation: blink 1s step-start infinite;
+	color: #00f0ff;
+}
+
+.particle {
+	position: absolute;
+	background: #00f0ff;
+	border-radius: 50%;
+	opacity: 0.3;
+	pointer-events: none;
+	animation: float 10s infinite linear;
 }

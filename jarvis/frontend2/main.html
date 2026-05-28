@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>JARVIS V2 - Assistant</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "on-background": "#e5e2e1",
+                        "surface": "#131313",
+                        "inverse-surface": "#e5e2e1",
+                        "on-error-container": "#ffdad6",
+                        "soft-purple": "#A855F7",
+                        "neon-cyan": "#00F0FF",
+                        "on-secondary": "#002e6a",
+                        "surface-bright": "#3a3939",
+                        "inverse-on-surface": "#313030",
+                        "on-secondary-container": "#e6ecff",
+                        "inverse-primary": "#006970",
+                        "surface-container-highest": "#353534",
+                        "on-error": "#690005",
+                        "tertiary": "#fdf2ff",
+                        "on-tertiary-fixed": "#2c0051",
+                        "on-surface-variant": "#b9cacb",
+                        "electric-blue": "#3B82F6",
+                        "background": "#131313",
+                        "on-tertiary": "#490080",
+                        "tertiary-fixed": "#f0dbff",
+                        "on-tertiary-container": "#842bd2",
+                        "tertiary-container": "#eacfff",
+                        "warning": "#F59E0B",
+                        "outline": "#849495",
+                        "success": "#22C55E",
+                        "surface-glass": "rgba(18, 18, 18, 0.7)",
+                        "tertiary-fixed-dim": "#ddb7ff",
+                        "secondary-fixed": "#d8e2ff",
+                        "primary-fixed": "#7df4ff",
+                        "secondary": "#adc6ff",
+                        "surface-container-high": "#2a2a2a",
+                        "surface-container-low": "#1c1b1b",
+                        "outline-variant": "#3b494b",
+                        "surface-tint": "#00dbe9",
+                        "error-container": "#93000a",
+                        "on-primary": "#00363a",
+                        "surface-container-lowest": "#0e0e0e",
+                        "on-secondary-fixed": "#001a42",
+                        "surface-raised": "#121212",
+                        "primary": "#dbfcff",
+                        "on-primary-fixed": "#002022",
+                        "on-primary-fixed-variant": "#004f54",
+                        "error": "#EF4444",
+                        "secondary-container": "#0566d9",
+                        "secondary-fixed-dim": "#adc6ff",
+                        "primary-container": "#00f0ff",
+                        "on-secondary-fixed-variant": "#004395",
+                        "surface-deep": "#0A0A0A",
+                        "surface-dim": "#131313",
+                        "on-primary-container": "#006970",
+                        "on-tertiary-fixed-variant": "#6900b3",
+                        "primary-fixed-dim": "#00dbe9",
+                        "surface-variant": "#353534",
+                        "on-surface": "#e5e2e1",
+                        "surface-container": "#201f1f"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.125rem",
+                        "lg": "0.25rem",
+                        "xl": "0.5rem",
+                        "full": "0.75rem"
+                    },
+                    "spacing": {
+                        "gutter": "16px",
+                        "panel-padding": "20px",
+                        "container-margin": "24px",
+                        "base-unit": "4px"
+                    },
+                    "fontFamily": {
+                        "display-lg": ["Inter"],
+                        "label-mono": ["JetBrains Mono"],
+                        "body-md": ["Inter"],
+                        "headline-lg": ["Inter"],
+                        "headline-lg-mobile": ["Inter"],
+                        "ui-button": ["Inter"]
+                    },
+                    "fontSize": {
+                        "display-lg": ["48px", { "lineHeight": "56px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+                        "label-mono": ["12px", { "lineHeight": "16px", "letterSpacing": "0.05em", "fontWeight": "500" }],
+                        "body-md": ["16px", { "lineHeight": "24px", "fontWeight": "400" }],
+                        "headline-lg": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+                        "headline-lg-mobile": ["24px", { "lineHeight": "32px", "fontWeight": "600" }],
+                        "ui-button": ["14px", { "lineHeight": "20px", "fontWeight": "500" }]
+                    }
+                }
+            }
+        }
+    </script>
+<style>
+        body {
+            background-color: #0A0A0A;
+            background-image: 
+                radial-gradient(circle at 50% 50%, rgba(0, 240, 255, 0.05) 0%, transparent 60%),
+                linear-gradient(to bottom, #0A0A0A 0%, #131313 100%);
+            min-height: 100vh;
+            overflow: hidden;
+        }
+
+        .glass-panel {
+            background-color: rgba(18, 18, 18, 0.7);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .glass-panel-active {
+            border-color: #00F0FF;
+            box-shadow: 0 0 10px rgba(0, 240, 255, 0.2);
+        }
+
+        .top-light {
+            border-top: 1px solid transparent;
+            border-image: linear-gradient(to right, transparent, rgba(255,255,255,0.4), transparent) 1;
+        }
+
+        /* Ambient Particle Animation */
+        .particle {
+            position: absolute;
+            background: #00F0FF;
+            border-radius: 50%;
+            opacity: 0.3;
+            pointer-events: none;
+            animation: float 10s infinite linear;
+        }
+
+        @keyframes float {
+            0% { transform: translateY(0) translateX(0); opacity: 0; }
+            50% { opacity: 0.5; }
+            100% { transform: translateY(-100vh) translateX(50px); opacity: 0; }
+        }
+
+        /* Core Pulse Animation */
+        @keyframes core-pulse {
+            0% { box-shadow: 0 0 0 0 rgba(0, 240, 255, 0.4); transform: scale(0.95); }
+            70% { box-shadow: 0 0 0 40px rgba(0, 240, 255, 0); transform: scale(1.05); }
+            100% { box-shadow: 0 0 0 0 rgba(0, 240, 255, 0); transform: scale(0.95); }
+        }
+
+        .ai-core {
+            animation: core-pulse 3s infinite ease-in-out;
+            background: radial-gradient(circle, rgba(0,240,255,0.2) 0%, rgba(18,18,18,1) 80%);
+            border: 2px solid rgba(0, 240, 255, 0.5);
+        }
+        
+        .ai-core:hover {
+            animation: none;
+            transform: scale(1.02);
+            border-color: #00F0FF;
+            box-shadow: 0 0 30px rgba(0, 240, 255, 0.5);
+            transition: all 0.3s ease;
+        }
+
+        /* Token Streaming Effect */
+        .typing-indicator::after {
+            content: '▋';
+            animation: blink 1s step-start infinite;
+            color: #00F0FF;
+        }
+
+        @keyframes blink { 50% { opacity: 0; } }
+        
+        /* Custom Scrollbar for inner panels */
+        ::-webkit-scrollbar {
+            width: 4px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(255,255,255,0.2);
+            border-radius: 2px;
+        }
+    </style>
+</head>
+<body class="text-on-background font-body-md text-body-md h-screen flex flex-col antialiased">
+<!-- Ambient Particles Container -->
+<div class="absolute inset-0 pointer-events-none z-0 overflow-hidden" id="particles"></div>
+<!-- TopAppBar JSON Component -->
+<header class="bg-surface-glass dark:bg-surface-glass docked full-width top-0 backdrop-blur-[20px] border-b border-white/10 flat no shadows flex justify-between items-center w-full px-container-margin h-16 sticky top-0 z-50">
+<div class="flex items-center gap-4">
+<h1 class="font-display-lg text-display-lg font-black text-transparent bg-clip-text bg-gradient-to-r from-electric-blue to-soft-purple" style="font-size: 24px; line-height: 1;">JARVIS V2</h1>
+</div>
+<div class="flex items-center gap-6">
+<nav class="hidden md:flex gap-6">
+<!-- Top Nav suppressed as per semantic shell logic (using SideNavBar instead for primary nav in this app context, but TopAppbar actions remain) -->
+</nav>
+<div class="flex items-center gap-4">
+<button class="text-neon-cyan dark:text-neon-cyan hover:text-neon-cyan hover:scale-105 transition-all p-2 rounded-full hover:bg-white/5">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 0;">memory</span>
+</button>
+<button class="text-neon-cyan dark:text-neon-cyan hover:text-neon-cyan hover:scale-105 transition-all p-2 rounded-full hover:bg-white/5">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 0;">terminal</span>
+</button>
+<button class="text-neon-cyan dark:text-neon-cyan hover:text-neon-cyan hover:scale-105 transition-all p-2 rounded-full hover:bg-white/5">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 0;">settings</span>
+</button>
+<div class="w-8 h-8 rounded-full bg-surface-container-high border border-white/10 overflow-hidden ml-2">
+<img alt="User Profile" class="w-full h-full object-cover" data-alt="A detailed, hyper-realistic portrait of a person used as a user profile avatar. The subject is well-lit with high-key lighting, maintaining a clean and professional appearance suitable for a sleek UI. The style should match a modern AI dashboard interface with deep dark tones and minimal distractions. The overall aesthetic is polished and high-end." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCOg7dkNoRuVFE3BC5e5DRh-kskNhPG7jGo_YXT_SiEwY8HsUgQdywMdt4jEdlRDnQqRkCzEJfY_HtKsCDqBtyK12s1lDadWnuB9HUptFeRx3MC7ORA4utaonlAkSIcMjufpcsTyRmRO8SJxt_6zRo98Qp3dNK1h_03WcBiTFWR4QQb-Iu5kd-zdAVBXtnk41LtfKZNHB7MxCSaNEsNh4GavdArN-KLMNBk2PbRLXHqBJyCGpEuXKtPY1BVW6dMfENBJTqI0ZRUFtuR"/>
+</div>
+</div>
+</div>
+</header>
+<div class="flex flex-1 overflow-hidden relative z-10">
+<!-- SideNavBar JSON Component -->
+<aside class="bg-surface-glass dark:bg-surface-glass text-neon-cyan dark:text-neon-cyan docked left-0 h-full w-64 backdrop-blur-[40px] border-r border-white/10 flat no shadows hidden md:flex flex-col z-40">
+<!-- Note: pt-20 removed as it's below sticky header now -->
+<div class="p-container-margin border-b border-white/10 mb-4">
+<div class="flex items-center gap-4 mb-2">
+<div class="w-10 h-10 rounded-lg bg-surface-container-highest border border-white/10 flex items-center justify-center">
+<span class="material-symbols-outlined text-neon-cyan">memory</span>
+</div>
+<div>
+<h2 class="font-headline-lg text-headline-lg-mobile text-on-surface">System Core</h2>
+<span class="font-label-mono text-label-mono text-neon-cyan">V2.0.4 Online</span>
+</div>
+</div>
+</div>
+<nav class="flex-1 flex flex-col gap-2 px-4">
+<a class="flex items-center gap-3 text-neon-cyan bg-neon-cyan/10 border-r-2 border-neon-cyan p-panel-padding shadow-[0_0_15px_rgba(0,240,255,0.3)] font-label-mono text-label-mono hover:bg-white/5 hover:text-on-surface transition-colors translate-x-1 transition-transform" href="#">
+<span class="material-symbols-outlined">smart_toy</span>
+                    Assistant
+                </a>
+<a class="flex items-center gap-3 text-on-surface-variant p-panel-padding font-label-mono text-label-mono hover:bg-white/5 hover:text-on-surface transition-colors" href="#">
+<span class="material-symbols-outlined">monitoring</span>
+                    Diagnostics
+                </a>
+<div class="mt-8 px-4">
+<button class="w-full py-2 bg-gradient-to-r from-electric-blue to-soft-purple text-white font-ui-button text-ui-button rounded-DEFAULT hover:opacity-90 transition-opacity flex justify-center items-center gap-2">
+<span class="material-symbols-outlined text-[18px]">add</span>
+                         NEW TASK
+                     </button>
+</div>
+</nav>
+<div class="p-4 border-t border-white/10 mt-auto">
+<a class="flex items-center gap-3 text-on-surface-variant p-panel-padding font-label-mono text-label-mono hover:bg-white/5 hover:text-on-surface transition-colors" href="#">
+<span class="material-symbols-outlined">settings</span>
+                    Settings
+                </a>
+<a class="flex items-center gap-3 text-on-surface-variant p-panel-padding font-label-mono text-label-mono hover:bg-white/5 hover:text-on-surface transition-colors" href="#">
+<span class="material-symbols-outlined">terminal</span>
+                    Logs
+                </a>
+</div>
+</aside>
+<!-- Main Content Area -->
+<main class="flex-1 flex relative p-container-margin">
+<!-- Center Stage: AI Core -->
+<div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-10">
+<button class="ai-core w-48 h-48 rounded-[50%] flex items-center justify-center pointer-events-auto cursor-pointer group relative"><div class="absolute inset-0 flex items-center justify-center pointer-events-none"><div class="w-full h-full border-2 border-neon-cyan/30 rounded-full animate-ping"></div><div class="absolute w-full h-full border-2 border-neon-cyan/20 rounded-full animate-pulse scale-110"></div></div>
+<span class="material-symbols-outlined text-[64px] text-neon-cyan opacity-80 group-hover:opacity-100 transition-opacity">mic</span>
+<!-- Circular progress/audio visualizer ring hint -->
+<svg class="absolute inset-0 w-full h-full -rotate-90 pointer-events-none" viewbox="0 0 100 100">
+<circle cx="50" cy="50" fill="none" r="48" stroke="rgba(0,240,255,0.1)" stroke-width="2"></circle>
+<circle class="group-hover:stroke-dashoffset-50 transition-all duration-1000 ease-in-out" cx="50" cy="50" fill="none" r="48" stroke="#00F0FF" stroke-dasharray="300" stroke-dashoffset="200" stroke-width="2"></circle>
+</svg>
+</button>
+<div class="mt-8 text-center pointer-events-auto">
+<p class="font-label-mono text-label-mono text-on-surface-variant uppercase tracking-widest mb-2">JARVIS SPEAKING</p>
+<p class="font-body-md text-body-md text-on-surface opacity-60 max-w-md mx-auto">"Of course. I've initiated the diagnostic scan across the main server array..."</p>
+<div class="mt-6 flex justify-center"><button class="glass-panel px-6 py-2 rounded-full flex items-center gap-2 border-red-500/50 hover:border-red-500 hover:bg-red-500/10 transition-all group pointer-events-auto"><span class="material-symbols-outlined text-[18px] text-red-500">stop</span><span class="font-label-mono text-label-mono text-red-500 uppercase tracking-wider">Stop Speech</span></button></div></div>
+</div>
+<!-- Left Panel: Live Transcript -->
+<div class="w-80 h-full flex flex-col justify-end z-20 pb-24">
+<div class="glass-panel top-light rounded-xl p-panel-padding flex flex-col gap-4 h-96">
+<div class="flex items-center justify-between border-b border-white/10 pb-2">
+<span class="font-label-mono text-label-mono text-neon-cyan flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px]">record_voice_over</span>
+                            Live Transcript
+                        </span>
+<span class="flex h-2 w-2 relative">
+<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-neon-cyan opacity-75"></span>
+<span class="relative inline-flex rounded-full h-2 w-2 bg-neon-cyan"></span>
+</span>
+</div>
+<div class="flex-1 overflow-y-auto pr-2 space-y-4 font-body-md text-body-md"><div class="text-on-surface-variant"><span class="text-electric-blue font-bold mr-2">User:</span>Initialize system diagnostic on main server.</div><div class="text-on-surface"><span class="text-soft-purple font-bold mr-2">Jarvis:</span>Initiating sequence. CPU load is normal. Memory at 45% capacity.</div><div class="text-on-surface-variant"><span class="text-electric-blue font-bold mr-2">User:</span>Check network latency.</div><div class="text-on-surface"><span class="text-soft-purple font-bold mr-2">Jarvis:</span>Of course. I've initiated the diagnostic scan across the main server array. Initial results indicate a minor latency spike in the orbital relay, but secondary systems are compensating. <span class="typing-indicator">Would you like a detailed breakdown of the network nodes?</span></div></div>
+</div>
+</div>
+<!-- Right Panel: Diagnostics & Memory -->
+<div class="absolute right-container-margin top-container-margin bottom-32 w-72 flex flex-col gap-container-margin z-20">
+<!-- Tool Status -->
+<div class="glass-panel top-light rounded-xl p-panel-padding flex-1">
+<h3 class="font-label-mono text-label-mono text-on-surface-variant uppercase mb-4 border-b border-white/10 pb-2">Tool Status</h3>
+<ul class="space-y-3">
+<li class="flex items-center justify-between">
+<div class="flex items-center gap-2 text-on-surface">
+<span class="material-symbols-outlined text-[16px] text-success">check_circle</span>
+<span class="font-label-mono text-label-mono">Database Access</span>
+</div>
+<span class="w-12 h-1 bg-success/20 rounded-full overflow-hidden"><div class="w-full h-full bg-success"></div></span>
+</li>
+<li class="flex items-center justify-between">
+<div class="flex items-center gap-2 text-on-surface">
+<span class="material-symbols-outlined text-[16px] text-neon-cyan">sync</span>
+<span class="font-label-mono text-label-mono">Web Scraper</span>
+</div>
+<span class="w-12 h-1 bg-neon-cyan/20 rounded-full overflow-hidden"><div class="w-1/2 h-full bg-neon-cyan animate-pulse"></div></span>
+</li>
+<li class="flex items-center justify-between">
+<div class="flex items-center gap-2 text-on-surface-variant">
+<span class="material-symbols-outlined text-[16px] text-warning">warning</span>
+<span class="font-label-mono text-label-mono">Code Executor</span>
+</div>
+<span class="w-12 h-1 bg-warning/20 rounded-full overflow-hidden"><div class="w-3/4 h-full bg-warning"></div></span>
+</li>
+</ul>
+</div>
+<!-- Memory Context -->
+<div class="glass-panel top-light rounded-xl p-panel-padding flex-1">
+<h3 class="font-label-mono text-label-mono text-on-surface-variant uppercase mb-4 border-b border-white/10 pb-2">Context Memory</h3>
+<div class="flex flex-wrap gap-2">
+<span class="px-2 py-1 bg-surface-container-high border border-white/10 rounded-DEFAULT font-label-mono text-label-mono text-on-surface text-[10px]">Project_Gamma</span>
+<span class="px-2 py-1 bg-surface-container-high border border-white/10 rounded-DEFAULT font-label-mono text-label-mono text-on-surface text-[10px]">React_Migration</span>
+<span class="px-2 py-1 bg-surface-container-high border border-white/10 rounded-DEFAULT font-label-mono text-label-mono text-on-surface text-[10px]">API_Keys_Hidden</span>
+</div>
+<div class="mt-4 pt-4 border-t border-white/10">
+<p class="font-body-md text-body-md text-on-surface-variant text-sm">Loaded 42 documents across 3 workspaces. Context window at 12% capacity.</p>
+</div>
+</div>
+</div>
+<!-- Bottom Area: Actions & Input -->
+<div class="absolute bottom-container-margin left-64 right-container-margin flex flex-col items-center gap-6 z-30">
+<!-- Quick Actions -->
+<div class="flex gap-4">
+<button class="glass-panel px-4 py-2 rounded-full flex items-center gap-2 hover:bg-white/5 hover:border-neon-cyan transition-colors group">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant group-hover:text-neon-cyan transition-colors">chat</span>
+<span class="font-ui-button text-ui-button text-on-surface">Start Conversation</span>
+</button>
+<button class="glass-panel px-4 py-2 rounded-full flex items-center gap-2 hover:bg-white/5 hover:border-neon-cyan transition-colors group">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant group-hover:text-neon-cyan transition-colors">graphic_eq</span>
+<span class="font-ui-button text-ui-button text-on-surface">Voice Mode</span>
+</button>
+<button class="glass-panel px-4 py-2 rounded-full flex items-center gap-2 hover:bg-white/5 hover:border-neon-cyan transition-colors group">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant group-hover:text-neon-cyan transition-colors">troubleshoot</span>
+<span class="font-ui-button text-ui-button text-on-surface">Open Diagnostics</span>
+</button>
+</div>
+<!-- Text Input Bar -->
+<div class="glass-panel top-light w-full max-w-3xl rounded-xl flex items-center p-2 focus-within:border-neon-cyan focus-within:shadow-[0_0_15px_rgba(0,240,255,0.2)] transition-all">
+<button class="p-2 text-on-surface-variant hover:text-neon-cyan transition-colors">
+<span class="material-symbols-outlined">attach_file</span>
+</button>
+<input class="flex-1 bg-transparent border-none text-on-surface font-body-md text-body-md focus:ring-0 placeholder:text-on-surface-variant/50 outline-none px-2" placeholder="Command JARVIS or ask a question..." type="text"/>
+<button class="p-2 text-on-surface-variant hover:text-neon-cyan transition-colors">
+<span class="material-symbols-outlined">mic</span>
+</button>
+<button class="p-2 text-neon-cyan hover:bg-neon-cyan/10 rounded-lg transition-colors ml-2">
+<span class="material-symbols-outlined">send</span>
+</button>
+</div>
+</div>
+</main>
+</div>
+<!-- Script for Ambient Particles -->
+<script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const container = document.getElementById('particles');
+            const particleCount = 20;
+
+            for (let i = 0; i < particleCount; i++) {
+                createParticle(container);
+            }
+        });
+
+        function createParticle(container) {
+            const particle = document.createElement('div');
+            particle.classList.add('particle');
+            
+            const size = Math.random() * 4 + 1;
+            const startX = Math.random() * window.innerWidth;
+            const startY = window.innerHeight + Math.random() * 100;
+            const duration = Math.random() * 15 + 10;
+            const delay = Math.random() * 5;
+
+            particle.style.width = `${size}px`;
+            particle.style.height = `${size}px`;
+            particle.style.left = `${startX}px`;
+            particle.style.top = `${startY}px`;
+            particle.style.animationDuration = `${duration}s`;
+            particle.style.animationDelay = `${delay}s`;
+
+            container.appendChild(particle);
+
+            // Recreate particle when animation ends to keep it infinite but random
+            particle.addEventListener('animationend', () => {
+                particle.remove();
+                createParticle(container);
+            });
+        }
+    </script>
+</body></html>
