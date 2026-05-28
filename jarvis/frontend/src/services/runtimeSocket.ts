@@ -99,9 +99,9 @@ export class RuntimeSocketClient {
 		}
 
 		// Double-check we're not already connecting
-		if (this.socket && (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING)) {
-			return;
-		}
+		// if (this.socket && (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING)) {
+		// 	return;
+		// }
 
 		const socket = new WebSocket(this.options.url);
 		this.socket = socket;

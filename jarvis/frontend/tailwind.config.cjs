@@ -24,6 +24,30 @@ module.exports = {
 				"runtime-grid":
 					"linear-gradient(rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.05) 1px, transparent 1px)",
 			},
+			keyframes: {
+				breathing: {
+					"0%, 100%": { transform: "scale(1)" },
+					"50%": { transform: "scale(1.08)" },
+				},
+				"pulse-soft": {
+					"0%, 100%": { opacity: "1" },
+					"50%": { opacity: "0.7" },
+				},
+				"pulse-gentle": {
+					"0%, 100%": { opacity: "1" },
+					"50%": { opacity: "0.85" },
+				},
+				"pulse-ring": {
+					"0%": { transform: "scale(0.95)", opacity: "1" },
+					"100%": { transform: "scale(1.3)", opacity: "0" },
+				},
+			},
+			animation: {
+				breathing: "breathing 4s ease-in-out infinite",
+				"pulse-soft": "pulse-soft 3s ease-in-out infinite",
+				"pulse-gentle": "pulse-gentle 3.5s ease-in-out infinite",
+				"pulse-ring": "pulse-ring 2s ease-out infinite",
+			},
 		},
 	},
 	plugins: [],
